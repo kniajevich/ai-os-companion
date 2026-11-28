@@ -151,7 +151,7 @@ $('btnCreateNewRepo').onclick = async () => {
   if (!hasMod('github')) { toast('Подключи 🐙 GitHub Deploy', 'warn'); return; }
   const name = $('newRepoNameIn').value.trim(), isPrivate = $('newRepoVisIn').value === 'true'; if (!name) { toast('Введи имя репо', 'warn'); return; }
   try {
-    const d = await ghCall('/repo/create', 'POST', { name, isPrivate, description: 'Created from AI OS Companion' });
+    const d = await ghCall('/repo/create', 'POST', { name, isPrivate, private: isPrivate, description: 'Created from AI OS Companion' });
     $('vibeRepoIn').value = d.name; $('newRepoNameIn').value = ''; $('newRepoBox').classList.remove('open'); toast((d.created ? 'Создан: ' : 'Готов: ') + d.name);
   } catch (e) { toast('Ошибка: ' + e.message, 'err'); }
 };
@@ -169,45 +169,66 @@ $('btnVibeRun').onclick = () => { const t = $('vibeTaskIn').value.trim(); if (!t
 $('btnVibeCopy').onclick = () => { navigator.clipboard?.writeText(RT.vibeLastCode); toast('Код скопирован ✓'); };
 $('btnVibeJson').onclick = () => { const path = $('vibePathIn').value.trim() || 'widget.html'; navigator.clipboard?.writeText(JSON.stringify([{ path, content: RT.vibeLastCode }], null, 2)); toast('JSON для Scaffold скопирован ✓'); };
 $('btnVibePush').onclick = () => {
-  if (!RT.vibeLastVerified || !RT.vibeLastCode) return;
+  if (!RT.vibeLastCode) { toast('Сначала сгенерируй код', 'warn'); return; }
   const repo = $('vibeRepoIn').value.trim() || 'ai-os-companion', path = $('vibePathIn').value.trim() || 'vibe_output.txt';
   RT.pendingGate = { type: 'commit', repo, path, content: RT.vibeLastCode };
-  $('ghGateMeta').textContent = 'Repo: ' + repo + ' | File: ' + path + ' | Verified ✓'; $('ghCommitMsg').value = 'feat: vibe-code ' + path;
-  $('ghGatePreview').textContent = RT.vibeLastCode.slice(0, 800); $('ghGateModal').classList.add('open');
+  $('ghGateMeta').textContent = 'Репо: ' + repo + ' | Файл: ' + path;
+  $('ghCommitMsg').value = 'feat: vibe-code ' + path;
+  $('ghGatePreview').textContent = RT.vibeLastCode.slice(0, 800);
+  $('ghGateError').style.display = 'none'; $('ghGateModal').classList.add('open');
 };
 $('btnGhGateCancel').onclick = () => { $('ghGateModal').classList.remove('open'); RT.pendingGate = null; };
+
 $('btnGhGateConfirm').onclick = async () => {
-  const g = RT.pendingGate; if (!g) return; $('ghGateModal').classList.remove('open');
+  const g = RT.pendingGate; if (!g) return;
+  const btn = $('btnGhGateConfirm'), errBox = $('ghGateError');
+  errBox.style.display = 'none'; btn.disabled = true;
   try {
     if (g.type === 'forge') {
-      toast('1/3 Создаю репо ' + g.repo + '...');
-      await ghCall('/repo/create', 'POST', { name: g.repo, isPrivate: g.isPrivate, description: g.plan.description });
-      toast('2/3 Пушу skill.js и README...');
+      btn.textContent = '⏳ 1/3 Создаю репо...'; toast('1/3 Создаю репо ' + g.repo + '...');
+      await ghCall('/repo/create', 'POST', { name: g.repo, isPrivate: g.isPrivate, private: g.isPrivate, description: g.plan.description });
+      btn.textContent = '⏳ 2/3 Пушу skill.js...'; toast('2/3 Пушу skill.js и README...');
       const readme = '# ' + g.plan.skillName + NL + NL + g.plan.description + NL + NL + 'Создано агентом ' + STATE.name + '.';
-      const cmd = await ghCall('/commit', 'POST', { repo: g.repo, message: $('ghCommitMsg').value.trim(), files: [{ path: 'skill.js', content: g.content }, { path: 'README.md', content: readme }] });
+      const cmd = await ghCall('/commit', 'POST', { repo: g.repo, message: $('ghCommitMsg').value.trim() || ('feat: skill ' + g.plan.skillId), files: [{ path: 'skill.js', content: g.content }, { path: 'README.md', content: readme }] });
       const sk = { id: g.plan.skillId, name: g.plan.skillName, description: g.plan.description, repo: g.repo, path: 'skill.js', code: g.content, enabled: true, sampleInput: g.plan.sampleInput || {} };
       STATE.skills = [sk, ...STATE.skills.filter(x => x.id !== sk.id)];
       if (STATE.workerUrl && STATE.d1Online) fetch(STATE.workerUrl + '/api/skill', { method: 'POST', headers: workerHeaders(), body: JSON.stringify(sk) }).catch(() => {});
-      renderSkillsLists(); toast('3/3 Прогоняю самотест...');
+      renderSkillsLists();
+      btn.textContent = '⏳ 3/3 Тестирую навык...'; toast('3/3 Прогоняю живой самотест...');
       const tr = await executeSkillInSandbox(sk, sk.sampleInput);
       addXP(40); setPetVisual('awake', 'smug');
-      STATE.chat.push({ id: Date.now(), role: 'ai', provider: 'forge', model: sk.name, mood: 'smug', text: '🚀 Инструмент «' + sk.name + '» создан (' + cmd.url + '), встроен и протестирован: ' + (tr.ok ? JSON.stringify(tr.result) : tr.err) });
+      STATE.chat.push({ id: Date.now(), role: 'ai', provider: 'forge', model: sk.name, mood: 'smug', text: '🚀 Навык «' + sk.name + '» создан (' + cmd.url + '), встроен и протестирован: ' + (tr.ok ? JSON.stringify(tr.result) : tr.err) });
       renderGameChat(); saveState();
+      $('ghGateModal').classList.remove('open'); toast('Готово! Навык встроен ✓');
     } else {
+      btn.textContent = '⏳ Пушу в GitHub...';
       const d = await ghCall('/commit', 'POST', { repo: g.repo, message: $('ghCommitMsg').value.trim() || 'feat: push', files: [{ path: g.path, content: g.content }] });
       setPetVisual('awake', 'smug'); addXP(25); toast('Запушено ✓');
-      STATE.chat.push({ id: Date.now(), role: 'ai', provider: 'github', model: 'GitHub Push ✓', mood: 'smug', text: '🚀 Запушено в ' + g.repo + '/' + g.path + ': ' + d.url }); renderGameChat();
+      STATE.chat.push({ id: Date.now(), role: 'ai', provider: 'github', model: 'GitHub Push ✓', mood: 'smug', text: '🚀 Запушено в ' + g.repo + '/' + g.path + ': ' + d.url });
+      renderGameChat(); $('ghGateModal').classList.remove('open');
     }
-  } catch (e) { setPetVisual('awake', 'shock'); toast('Ошибка: ' + e.message, 'err'); }
-  RT.pendingGate = null;
+    RT.pendingGate = null;
+  } catch (e) {
+    setPetVisual('awake', 'shock');
+    errBox.textContent = 'Ошибка: ' + e.message;
+    errBox.style.display = 'block';
+    toast('Ошибка: ' + e.message, 'err');
+  } finally {
+    btn.disabled = false; btn.textContent = '🚀 Одобрить и выполнить';
+  }
 };
 
-/* PRO, MODULES & DEVICES BINDINGS */
-$('proBtnGemini').onclick = () => activateGeminiKey($('proInGemini').value); $('gmBtnGemini').onclick = () => activateGeminiKey($('gmInGemini').value);
-$('proBtnGroq').onclick = () => activateGroqKey($('proInGroq').value); $('gmBtnGroq').onclick = () => activateGroqKey($('gmInGroq').value);
-$('proBtnOr').onclick = () => activateOrKey($('proInOr').value); $('gmBtnOr').onclick = () => activateOrKey($('gmInOr').value);
-$('proBtnD1').onclick = () => connectD1Memory($('proInD1').value, $('proInPin').value); $('gmBtnD1').onclick = () => connectD1Memory($('gmInD1').value, $('gmInPin').value);
-$('proBtnGh').onclick = () => connectGithubModule($('proInGhUrl').value, $('proInGhPin').value); $('gmBtnGh').onclick = () => connectGithubModule($('gmInGhUrl').value, $('gmInGhPin').value);
+/* PRO CONTROLS */
+$('proBtnGemini').onclick = () => activateGeminiKey($('proInGemini').value);
+$('gmBtnGemini').onclick = () => activateGeminiKey($('gmInGemini').value);
+$('proBtnGroq').onclick = () => activateGroqKey($('proInGroq').value);
+$('gmBtnGroq').onclick = () => activateGroqKey($('gmInGroq').value);
+$('proBtnOr').onclick = () => activateOrKey($('proInOr').value);
+$('gmBtnOr').onclick = () => activateOrKey($('gmInOr').value);
+$('proBtnD1').onclick = () => connectD1Memory($('proInD1').value, $('proInPin').value);
+$('gmBtnD1').onclick = () => connectD1Memory($('gmInD1').value, $('gmInPin').value);
+$('proBtnGh').onclick = () => connectGithubModule($('proInGhUrl').value, $('proInGhPin').value);
+$('gmBtnGh').onclick = () => connectGithubModule($('gmInGhUrl').value, $('gmInGhPin').value);
 $('btnRefreshCatalog').onclick = async () => { await refreshAllAdaptiveModels(); await playModuleInstallAnim('Auto-Scan', 'Модели обновлены: ' + STATE.catalog.aistudio.fast + ' / ' + STATE.catalog.groq.smart); };
 
 $('inspTitle').oninput = () => { const n = STATE.modNodes.find(x => x.id === STATE.selectedModId); if (n) { n.title = $('inspTitle').value; renderModGraph(); saveState(); } };
@@ -270,4 +291,4 @@ applyThemeAndMode(); renderGameStage();
 if (STATE.workerUrl) { connectD1Memory(STATE.workerUrl, STATE.appPin).catch(() => {}); }
 else if (isRealKey(STATE.apiKey) || isRealKey(STATE.groqKey)) { refreshAllAdaptiveModels().catch(() => {}); }
 if (!STATE.d1Online && STATE.ghModuleUrl) { connectGithubModule(STATE.ghModuleUrl, STATE.ghModulePin).catch(() => {}); }
-addLog('AI OS Companion v15 (Modular Vault Edition) готов.', 'SYS');
+addLog('AI OS Companion v16 готов.', 'SYS');
