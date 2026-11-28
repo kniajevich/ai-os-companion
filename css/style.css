@@ -183,6 +183,7 @@ svg#pet { width: 100%; max-width: 520px; height: auto; cursor: pointer; user-sel
 @keyframes haloSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes burstRing { 0% { r: 22; opacity: 0.95; stroke-width: 6; } 100% { r: 145; opacity: 0; stroke-width: 1; } }
 @keyframes compBob { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-7px); } }
+@keyframes turtlePaddle { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-12deg); } }
 .pet-root { transform-origin: 270px 195px; animation: floatRoot 3.8s ease-in-out infinite; }
 .state-booting .pet-root { animation: jitterShock 0.16s infinite; }
 .core-outer { transform-origin: 270px 265px; opacity: 0.25; }
@@ -218,10 +219,12 @@ svg#pet { width: 100%; max-width: 520px; height: auto; cursor: pointer; user-sel
 .anim-burst .burst-ring { animation: burstRing 0.9s ease-out forwards; }
 .companion-layer { display: none; }
 .companion-blob .comp-blob { display: block; }
-.companion-crab .comp-crab { display: block; }
+.companion-turtle .comp-turtle, .companion-crab .comp-turtle { display: block; }
 .companion-swarm .comp-swarm { display: block; }
 .companion-chibi-fox .comp-chibi-fox { display: block; }
 .comp-float { transform-origin: 560px 235px; animation: compBob 2.7s ease-in-out infinite; }
+.turtle-flipper-f { transform-origin: 532px 240px; animation: turtlePaddle 1.8s ease-in-out infinite; }
+.turtle-flipper-b { transform-origin: 576px 244px; animation: turtlePaddle 2.1s ease-in-out infinite reverse; }
 .modal-bg { position: fixed; inset: 0; background: rgba(2,5,10,0.86); display: none; align-items: center; justify-content: center; z-index: 100; padding: 14px; }
 .modal-bg.open { display: flex; }
 .modal-card { width: 100%; max-width: 480px; background: var(--panel); border: 1.5px solid var(--accent); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 9px; max-height: 92vh; overflow-y: auto; }
