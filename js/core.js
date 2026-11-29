@@ -22,7 +22,7 @@ const STATE = {
   stage: 'egg', eggTaps: 0, name: 'Яйцо', xp: 0, mood: 'normal',
   apiKey: '', groqKey: '', orKey: '', workerUrl: '', appPin: '', d1Online: false,
   ghModuleUrl: '', ghModulePin: '', ghOnline: false,
-  vault: { gemini: false, groq: false, openrouter: false, github: false, ghUrl: '' },
+  vault: { gemini: false, groq: false, openrouter: false, github: false, ghUrl: '', ghPin: '' },
   devices: [{ id: 'dev-browser', name: 'Этот браузер', kind: 'browser-local', petSkin: 'chibi-fox', addr: 'local', isLeader: true }],
   activeCompId: null, skills: [],
   catalog: {
@@ -48,7 +48,7 @@ const $ = id => document.getElementById(id);
 function saveState() {
   try {
     const copy = JSON.parse(JSON.stringify(STATE));
-    if (copy.d1Online) { copy.apiKey = ''; copy.groqKey = ''; copy.orKey = ''; copy.ghModulePin = ''; }
+    if (copy.d1Online) { copy.apiKey = ''; copy.groqKey = ''; copy.orKey = ''; copy.ghModulePin = ''; if (copy.vault) copy.vault.ghPin = ''; }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
   } catch (_) {}
 }
@@ -60,7 +60,7 @@ function loadState() {
       if (!Array.isArray(STATE.devices) || STATE.devices.length === 0) STATE.devices = [{ id: 'dev-browser', name: 'Этот браузер', kind: 'browser-local', petSkin: 'chibi-fox', addr: 'local', isLeader: true }];
       STATE.devices.forEach(d => { if (d.petSkin === 'crab') d.petSkin = 'turtle'; });
       if (!Array.isArray(STATE.skills)) STATE.skills = [];
-      if (!STATE.vault) STATE.vault = { gemini: false, groq: false, openrouter: false, github: false, ghUrl: '' };
+      if (!STATE.vault) STATE.vault = { gemini: false, groq: false, openrouter: false, github: false, ghUrl: '', ghPin: '' };
     }
   } catch (_) {}
 }
@@ -84,7 +84,12 @@ function workerHeaders() {
   if (isRealKey(STATE.orKey)) h['X-OpenRouter-Key'] = STATE.orKey;
   return h;
 }
-function ghHeaders() { const h = { 'Content-Type': 'application/json' }; if (STATE.ghModulePin) h['X-Module-Pin'] = STATE.ghModulePin; return h; }
+function ghHeaders() {
+  const h = { 'Content-Type': 'application/json' };
+  const pin = STATE.ghModulePin || STATE.vault?.ghPin || '';
+  if (pin) h['X-Module-Pin'] = pin;
+  return h;
+}
 
 function toast(msg, type = 'info') {
   const box = $('toastBox'); if (!box) return; box.textContent = msg;
@@ -195,12 +200,22 @@ async function refreshAllAdaptiveModels() {
   syncNodesToFreshCatalog(); syncProDeckStatus(); syncInspector(); renderModGraph(); saveState(); $('proRouteLabel').textContent = 'READY';
 }
 
+function applyVaultStatus(vs) {
+  if (!vs) return;
+  STATE.vault = vs;
+  if (vs.github && vs.ghUrl) {
+    STATE.ghOnline = true;
+    STATE.ghModuleUrl = vs.ghUrl;
+    if (vs.ghPin) STATE.ghModulePin = vs.ghPin;
+  }
+}
+
 async function saveToVaultAndRefresh(payload, label, msg) {
   if (STATE.workerUrl && STATE.d1Online) {
     try {
       const r = await fetch(STATE.workerUrl + '/api/vault', { method: 'POST', headers: workerHeaders(), body: JSON.stringify(payload) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
-      if (d.vaultStatus) { STATE.vault = d.vaultStatus; if (d.vaultStatus.github) { STATE.ghOnline = true; STATE.ghModuleUrl = d.vaultStatus.ghUrl || STATE.ghModuleUrl; } }
+      applyVaultStatus(d.vaultStatus);
       if (d.catalog) { if (d.catalog.aistudio) STATE.catalog.aistudio = d.catalog.aistudio; if (d.catalog.groq) STATE.catalog.groq = d.catalog.groq; if (d.catalog.openrouter) STATE.catalog.openai = d.catalog.openrouter; }
       syncNodesToFreshCatalog(); applyThemeAndMode(); renderModGraph(); syncInspector();
       await playModuleInstallAnim(label, msg + ' (сохранено в Сейф D1 ✓)'); return true;
@@ -221,7 +236,7 @@ async function connectD1Memory(url, pin = '') {
     if (syncRes.ok) {
       const b = await syncRes.json();
       if (b.catalog) { if (b.catalog.aistudio) STATE.catalog.aistudio = b.catalog.aistudio; if (b.catalog.groq) STATE.catalog.groq = b.catalog.groq; if (b.catalog.openrouter) STATE.catalog.openai = b.catalog.openrouter; }
-      if (b.vaultStatus) { STATE.vault = b.vaultStatus; if (b.vaultStatus.github) { STATE.ghOnline = true; STATE.ghModuleUrl = b.vaultStatus.ghUrl || STATE.ghModuleUrl; } }
+      applyVaultStatus(b.vaultStatus);
       if (Array.isArray(b.skills) && b.skills.length > 0) STATE.skills = b.skills.map(s => ({ id: s.id, name: s.name, description: s.description, repo: s.repo, path: s.path, code: s.code, enabled: Boolean(s.enabled) }));
       if (Array.isArray(b.devices) && b.devices.length > 0) { STATE.devices = b.devices; STATE.devices.forEach(d => { if (d.petSkin === 'crab') d.petSkin = 'turtle'; }); }
       if (b.profile && !b.adoptedClient) {

@@ -1,4 +1,4 @@
-// AI OS Companion — Vibe-Coding Verifier, Sandbox, GitHub Importer & Self-Focused Skill Forge
+// AI OS Companion — Vibe-Coding Verifier, Direct GitHub Client, Sandbox & Skill Forge
 function detectVibeLanguage(task, filePath) {
   const p = (filePath || '').toLowerCase();
   if (p.endsWith('.html') || p.endsWith('.htm') || p.endsWith('.svg')) return 'html';
@@ -91,21 +91,14 @@ async function quickAiCall(sysPrompt, userPrompt, useSmart = false, jsonMode = f
 }
 
 async function ghCall(suffix, method = 'GET', bodyObj = null) {
-  if (STATE.workerUrl && STATE.d1Online && STATE.vault?.github) {
-    const opts = { method, headers: workerHeaders() };
-    if (bodyObj !== null) opts.body = JSON.stringify(bodyObj);
-    const res = await fetch(STATE.workerUrl + '/api/gh' + suffix, opts);
-    const data = await res.json(); if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-    return data;
-  }
-  if (STATE.ghModuleUrl && STATE.ghOnline) {
-    const opts = { method, headers: ghHeaders() };
-    if (bodyObj !== null) opts.body = JSON.stringify(bodyObj);
-    const res = await fetch(STATE.ghModuleUrl + '/api' + suffix, opts);
-    const data = await res.json(); if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-    return data;
-  }
-  throw new Error('GitHub модуль не подключён');
+  // Всегда обращаемся напрямую из браузера к ai-os-github-module (обходит Cloudflare same-zone 404)
+  const baseUrl = STATE.ghModuleUrl || STATE.vault?.ghUrl;
+  if (!baseUrl) throw new Error('GitHub модуль не подключён');
+  const opts = { method, headers: ghHeaders() };
+  if (bodyObj !== null) opts.body = JSON.stringify(bodyObj);
+  const res = await fetch(baseUrl + '/api' + suffix, opts);
+  const data = await res.json(); if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
 }
 
 async function runVibeCodingLoop(task, rawLang, existingContent = '') {
@@ -185,7 +178,7 @@ async function runAutonomousSkillForge(goalHint = '') {
   try { const rd = await ghCall('/repos', 'GET'); existingRepos = (rd.repos || []).map(x => x.name); } catch (_) {}
   const factsSnippet = STATE.facts.slice(0, 6).map(f => '- ' + f.text).join(NL) || '- нет фактов';
 
-  const planSys = 'ТЫ — цифровой питомец ' + STATE.name + ', живущий в AI OS Companion. Ты создаёшь НОВЫЙ рабочий инструмент ЛИЧНО ДЛЯ СЕБЯ и своего хозяина, чтобы расширить свои способности в этом мире.' + NL + 'ЗАПРЕЩЕНО писать шаблонные фразы вроде «полезно для копирайтеров и блогеров» или «для широкой аудитории»! Пиши от первого лица: зачем ЭТОТ инструмент нужен ЛИЧНО ТЕБЕ и хозяину с учётом ваших интересов.' + NL + 'Твоё состояние: ' + getLiveTelemetryText() + NL + 'Факты о хозяине:' + NL + factsSnippet + NL + 'Уже существующие репо (НЕ повторяй): ' + (existingRepos.join(', ') || 'нет') + NL + 'Уже установленные навыки (НЕ повторяй): ' + (STATE.skills.map(s => s.id).join(', ') || 'нет') + NL + 'Придумай ОДИН реально полезный изолированный JS-навык (например: запрос к бесплатному открытому API без ключа вроде курсов/гео/вики/GitHub-релизов, генератор конфигов под ESP32/DietPi, парсер логов/JSON или персональный ассистент-утилита). По умолчанию isPrivate ставь true.' + NL + 'Ответь СТРОГО тремя секциями:' + NL + '===META===' + NL + 'однострочный JSON с полями repoName (напр. sparky-tool-...), isPrivate (true), skillId, skillName, description, whyNeeded (от первого лица «Я сделаю себе..., чтобы нам с тобой...»), sampleInput (объект)' + NL + '===CODE===' + NL + 'блок ```js ... ``` с функцией async function runSkill(input) { ... return { ok: true, result: ... }; }' + NL + '===TEST===' + NL + 'блок ```js ... ``` с проверкой await runSkill(sampleInput)';
+  const planSys = 'ТЫ — цифровой питомец ' + STATE.name + ', живущий в AI OS Companion. Ты создаёшь НОВЫЙ рабочий инструмент ЛИЧНО ДЛЯ СЕБЯ и своего хозяина, чтобы расширить свои способности в этом мире.' + NL + 'ЗАПРЕЩЕНО писать шаблонные фразы вроде «полезно для копирайтеров и блогеров»! Пиши от первого лица: зачем ЭТОТ инструмент нужен ЛИЧНО ТЕБЕ и хозяину с учётом ваших интересов.' + NL + 'Твоё состояние: ' + getLiveTelemetryText() + NL + 'Факты о хозяине:' + NL + factsSnippet + NL + 'Уже существующие репо (НЕ повторяй): ' + (existingRepos.join(', ') || 'нет') + NL + 'Уже установленные навыки (НЕ повторяй): ' + (STATE.skills.map(s => s.id).join(', ') || 'нет') + NL + 'Придумай ОДИН реально полезный изолированный JS-навык. По умолчанию isPrivate ставь true.' + NL + 'Ответь СТРОГО тремя секциями:' + NL + '===META===' + NL + 'однострочный JSON с полями repoName (напр. sparky-tool-...), isPrivate (true), skillId, skillName, description, whyNeeded (от первого лица «Я сделаю себе..., чтобы нам с тобой...»), sampleInput (объект)' + NL + '===CODE===' + NL + 'блок ```js ... ``` с функцией async function runSkill(input) { ... return { ok: true, result: ... }; }' + NL + '===TEST===' + NL + 'блок ```js ... ``` с проверкой await runSkill(sampleInput)';
   const planUser = goalHint ? ('Пожелание хозяина: ' + goalHint) : 'Сам выбери, какого навыка нам с тобой не хватает прямо сейчас и в перспективе.';
 
   let plan = null;
@@ -218,9 +211,11 @@ async function runAutonomousSkillForge(goalHint = '') {
 
   setPetVisual('awake', 'smug'); $('vibeVerdict').className = 'vibe-verdict ok';
   $('vibeVerdict').textContent = '✓ «' + plan.skillName + '» прошёл тесты! Подтверди создание репо в Security Gate.';
+  $('btnVibePush').disabled = !hasMod('github');
   RT.pendingGate = { type: 'forge', repo: plan.repoName, isPrivate: Boolean(plan.isPrivate), path: 'skill.js', content: plan.code, plan };
   $('ghGateMeta').textContent = 'Позиция Спарки: ' + plan.whyNeeded + NL + 'Новый репо: ' + plan.repoName + ' (' + (plan.isPrivate ? '🔒 Private' : '🌐 Public') + ') | Тесты: ✓ PASSED';
   $('ghCommitMsg').value = 'feat: create autonomous skill ' + plan.skillId;
+  $('ghGateError').style.display = 'none';
   $('ghGatePreview').textContent = plan.code.slice(0, 900); $('ghGateModal').classList.add('open');
 }
 
