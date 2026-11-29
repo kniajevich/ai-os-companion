@@ -1,4 +1,4 @@
-// AI OS Companion — UI Bindings, Game Mode, Vault Actions & Boot
+// AI OS Companion — UI Bindings, Game Mode, Vault Actions & Feed Facts List Fix
 function applyThemeAndMode() {
   document.body.className = 'ui-' + STATE.ui + ' theme-' + STATE.skin + ' app-mode-' + STATE.appMode + ' mood-' + STATE.mood;
   $('btnModeGame').classList.toggle('active', STATE.appMode === 'game');
@@ -49,15 +49,16 @@ async function activateOrKey(k) {
 async function connectGithubModule(url, pin = '') {
   const clean = normalizeOrigin(url); if (!clean.startsWith('http')) { toast('Нужен URL GitHub модуля', 'warn'); return; }
   if (pin !== undefined) STATE.ghModulePin = pin.trim(); $('proStGh').textContent = 'ПРОВЕРКА...'; $('gmStGh').textContent = 'ПРОВЕРКА...';
-  if (STATE.workerUrl && STATE.d1Online) {
-    if (await saveToVaultAndRefresh({ ghUrl: clean, ghPin: STATE.ghModulePin }, 'GitHub Deploy', 'GitHub Deploy подключён через Сейф D1')) return;
-    STATE.ghOnline = false; syncProDeckStatus(); return;
-  }
   try {
     const r = await fetch(clean + '/api/health', { headers: ghHeaders() }); if (r.status === 401) throw new Error('Неверный MODULE_PIN (401)'); if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json(); if (!d.ok || !d.hasToken) throw new Error('Нет GITHUB_TOKEN');
-    STATE.ghModuleUrl = clean; STATE.ghOnline = true; applyThemeAndMode(); renderNodesList();
-    await playModuleInstallAnim('GitHub Deploy', '🐙 GitHub Deploy подключён (' + d.owner + ')! (+25 XP)');
+    STATE.ghModuleUrl = clean; STATE.ghOnline = true;
+    if (STATE.workerUrl && STATE.d1Online) {
+      await saveToVaultAndRefresh({ ghUrl: clean, ghPin: STATE.ghModulePin }, 'GitHub Deploy', 'GitHub Deploy подключён через Сейф D1');
+    } else {
+      applyThemeAndMode(); renderNodesList();
+      await playModuleInstallAnim('GitHub Deploy', '🐙 GitHub Deploy подключён (' + d.owner + ')! (+25 XP)');
+    }
   } catch (err) { STATE.ghOnline = false; syncProDeckStatus(); toast('Ошибка GitHub: ' + err.message, 'err'); }
 }
 
@@ -90,19 +91,53 @@ function renderGameChat() {
   });
   box.scrollTop = box.scrollHeight;
 }
+
+// ВОЗВРАЩЁННЫЙ СПИСОК ФАКТОВ В «🍖 ФАКТ» И ОБЩИЙ РЕНДЕР
 function renderMemoryDrawer() {
-  const box = $('gameMemoryList'); if (!box) return; box.innerHTML = '';
   const all = [...STATE.facts.map(f => ({ type: 'Факт', text: f.text, list: 'facts', id: f.id })), ...STATE.summaries.map(s => ({ type: 'Сон', text: s.text, list: 'summaries', id: s.id })), ...STATE.lessons.map(l => ({ type: 'Урок', text: l.rule, list: 'lessons', id: l.id }))];
-  $('btnHudMem').textContent = '🧠 ' + all.length;
-  if (all.length === 0) { const e = document.createElement('div'); e.style.color = 'var(--muted)'; e.style.fontSize = '11.5px'; e.textContent = 'Память пока пуста.'; box.appendChild(e); return; }
-  all.forEach(item => {
-    const row = document.createElement('div'); row.className = 'mem-item';
-    const sp = document.createElement('span'); const st = document.createElement('strong'); st.textContent = '[' + item.type + '] '; sp.appendChild(st); sp.appendChild(document.createTextNode(item.text)); row.appendChild(sp);
-    const del = document.createElement('button'); del.className = 'msg-bad-btn'; del.textContent = '✕';
-    del.onclick = () => { STATE[item.list] = STATE[item.list].filter(x => x.id !== item.id); if (item.list === 'facts' && STATE.workerUrl && STATE.d1Online) fetch(STATE.workerUrl + '/api/fact/' + item.id, { method: 'DELETE', headers: workerHeaders() }).catch(() => {}); renderMemoryDrawer(); saveState(); };
-    row.appendChild(del); box.appendChild(row);
-  });
+  if ($('btnHudMem')) $('btnHudMem').textContent = '🧠 ' + all.length;
+
+  // 1. Отрисовка фактов прямо в шторку «🍖 Факт»
+  const feedBox = $('feedFactsList');
+  if (feedBox) {
+    feedBox.innerHTML = '';
+    if ($('feedFactsCount')) $('feedFactsCount').textContent = String(STATE.facts.length);
+    if (STATE.facts.length === 0) {
+      const e = document.createElement('div'); e.style.color = 'var(--muted)'; e.style.fontSize = '11px'; e.textContent = 'Фактов пока нет. Напиши что-то выше!'; feedBox.appendChild(e);
+    } else {
+      STATE.facts.forEach(f => {
+        const row = document.createElement('div'); row.className = 'mem-item';
+        const sp = document.createElement('span'); sp.textContent = f.text; row.appendChild(sp);
+        const del = document.createElement('button'); del.className = 'msg-bad-btn'; del.textContent = '✕';
+        del.onclick = () => {
+          STATE.facts = STATE.facts.filter(x => x.id !== f.id);
+          if (STATE.workerUrl && STATE.d1Online) fetch(STATE.workerUrl + '/api/fact/' + f.id, { method: 'DELETE', headers: workerHeaders() }).catch(() => {});
+          renderMemoryDrawer(); saveState();
+        };
+        row.appendChild(del); feedBox.appendChild(row);
+      });
+    }
+  }
+
+  // 2. Отрисовка общего списка в шторку «🧠 Память»
+  const box = $('gameMemoryList');
+  if (box) {
+    box.innerHTML = '';
+    if (all.length === 0) { const e = document.createElement('div'); e.style.color = 'var(--muted)'; e.style.fontSize = '11.5px'; e.textContent = 'Память пока пуста.'; box.appendChild(e); return; }
+    all.forEach(item => {
+      const row = document.createElement('div'); row.className = 'mem-item';
+      const sp = document.createElement('span'); const st = document.createElement('strong'); st.textContent = '[' + item.type + '] '; sp.appendChild(st); sp.appendChild(document.createTextNode(item.text)); row.appendChild(sp);
+      const del = document.createElement('button'); del.className = 'msg-bad-btn'; del.textContent = '✕';
+      del.onclick = () => {
+        STATE[item.list] = STATE[item.list].filter(x => x.id !== item.id);
+        if (item.list === 'facts' && STATE.workerUrl && STATE.d1Online) fetch(STATE.workerUrl + '/api/fact/' + item.id, { method: 'DELETE', headers: workerHeaders() }).catch(() => {});
+        renderMemoryDrawer(); saveState();
+      };
+      row.appendChild(del); box.appendChild(row);
+    });
+  }
 }
+
 function toggleGameDrawer(name) {
   const target = 'drawer' + name[0].toUpperCase() + name.slice(1), el = $(target); if (!el) return;
   const wasOpen = el.classList.contains('open');
@@ -291,4 +326,4 @@ applyThemeAndMode(); renderGameStage();
 if (STATE.workerUrl) { connectD1Memory(STATE.workerUrl, STATE.appPin).catch(() => {}); }
 else if (isRealKey(STATE.apiKey) || isRealKey(STATE.groqKey)) { refreshAllAdaptiveModels().catch(() => {}); }
 if (!STATE.d1Online && STATE.ghModuleUrl) { connectGithubModule(STATE.ghModuleUrl, STATE.ghModulePin).catch(() => {}); }
-addLog('AI OS Companion v16 готов.', 'SYS');
+addLog('AI OS Companion v17 готов.', 'SYS');

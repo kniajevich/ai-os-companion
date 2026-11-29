@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>AI OS Companion v16 — Modular Vault Edition</title>
-<link rel="stylesheet" href="css/style.css?v=17" />
+<title>AI OS Companion v17 — Unified Memory &amp; Mesh</title>
+<link rel="stylesheet" href="css/style.css?v=18" />
 </head>
 <body class="ui-cyber theme-robot app-mode-game">
 <div class="crt-overlay"></div>
@@ -76,6 +76,7 @@
     </div>
   </div>
 
+  <!-- ===================== GAME MODE ===================== -->
   <div id="gameView" class="game-shell game-only">
     <div class="game-hud">
       <div style="font-weight:800;font-size:14px;" id="hudPetName">🥚 Яйцо</div>
@@ -320,10 +321,16 @@
         </div>
       </div>
 
+      <!-- ВОЗВРАЩЁННЫЙ СПИСОК ФАКТОВ ПРЯМО В ШТОРКУ «ФАКТ» -->
       <div id="drawerFeed" class="game-drawer">
         <strong style="font-size:12.5px;color:var(--accent);">🍖 Покормить питомца фактом о тебе</strong>
         <input id="feedFactInput" class="game-input" type="text" placeholder="Например: Я люблю эспрессо и пишу под ESP32" />
         <button id="btnSaveFact" class="primary-btn">Скормить (+15 XP в память)</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-family:var(--font-mono);font-size:11px;color:var(--muted);">
+          <span>Активные факты (<span id="feedFactsCount">0</span>):</span>
+          <span style="font-size:10px;">✕ — удалить факт</span>
+        </div>
+        <div id="feedFactsList" class="mem-list" style="max-height:160px;"></div>
       </div>
 
       <div id="drawerTraits" class="game-drawer">
@@ -499,9 +506,9 @@
   </div>
 </div>
 
-<script defer src="js/core.js?v=17"></script>
-<script defer src="js/vibe.js?v=17"></script>
-<script defer src="js/pro.js?v=17"></script>
-<script defer src="js/app.js?v=17"></script>
+<script defer src="js/core.js?v=18"></script>
+<script defer src="js/vibe.js?v=18"></script>
+<script defer src="js/pro.js?v=18"></script>
+<script defer src="js/app.js?v=18"></script>
 </body>
 </html>
