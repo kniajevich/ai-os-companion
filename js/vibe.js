@@ -5,7 +5,53 @@ function detectVibeLanguage(task, filePath) {
 }
 function extractCodeBlock(raw) { const fence = '```', idx1 = raw.indexOf(fence); if (idx1 === -1) return raw.trim(); const nlIdx = raw.indexOf(NL, idx1), start = nlIdx !== -1 ? nlIdx + 1 : idx1 + 3, idx2 = raw.indexOf(fence, start); return (idx2 !== -1 ? raw.slice(start, idx2) : raw.slice(start)).trim(); }
 function checkBracketsAndStrings(code) { const stack = [], pairs = { '(': ')', '{': '}', '[': ']' }, closes = { ')': '(', '}': '{', ']': '[' }; let inQuote = null; for (let i = 0; i < code.length; i++) { const ch = code[i], prev = i > 0 ? code[i - 1] : ''; if (inQuote) { if (ch === inQuote && prev !== BSLASH) inQuote = null; continue; } if (ch === Q1 || ch === Q2 || ch === Q3) { inQuote = ch; continue; } if (pairs[ch]) stack.push(ch); else if (closes[ch]) { if (stack.length === 0 || stack[stack.length - 1] !== closes[ch]) return 'Непарная скобка ' + ch; stack.pop(); } } if (inQuote) return 'Незакрытая кавычка ' + inQuote; if (stack.length > 0) return 'Не закрыта скобка ' + stack[stack.length - 1]; return null; }
-function runJsSandbox(code, testOrCallCode, inputPayload = null) { return new Promise(resolve => { const workerSrc = 'self.onmessage = async function(ev){ try { ' + NL + code + NL + testOrCallCode + NL + ' } catch(err) { self.postMessage({ok:false, err: err.message}); } };'; let w; try { const blob = new Blob([workerSrc], { type: 'application/javascript' }), u = URL.createObjectURL(blob); w = new Worker(u); const timer = setTimeout(() => { w.terminate(); URL.revokeObjectURL(u); resolve({ ok: false, err: 'Таймаут (>4s)' }); }, 4000); w.onmessage = ev => { clearTimeout(timer); w.terminate(); URL.revokeObjectURL(u); resolve(ev.data); }; w.onerror = er => { clearTimeout(timer); w.terminate(); URL.revokeObjectURL(u); resolve({ ok: false, err: er.message || 'Ошибка' }); }; w.postMessage(inputPayload); } catch (_) { if (w) w.terminate(); resolve({ ok: true, skipped: true }); } }); }
+function formatErrMsg(err) {
+  if (!err) return 'Неизвестная ошибка';
+  return String(err.message || err).trim() || 'Неизвестная ошибка';
+}
+function runJsSandbox(code, testOrCallCode, inputPayload = null) {
+  return new Promise(resolve => {
+    const workerSrc = [
+      'self.onmessage = async function(ev) {',
+      '  try {',
+      code,
+      testOrCallCode,
+      '  } catch (err) {',
+      '    self.postMessage({ ok: false, err: (err && err.message) ? err.message : String(err) });',
+      '  }',
+      '};'
+    ].join(NL);
+    let w = null;
+    let url = '';
+    try {
+      const blob = new Blob([workerSrc], { type: 'application/javascript' });
+      url = URL.createObjectURL(blob);
+      w = new Worker(url);
+      const timer = setTimeout(() => {
+        if (w) w.terminate();
+        if (url) URL.revokeObjectURL(url);
+        resolve({ ok: false, err: 'Таймаут песочницы (>4s)' });
+      }, 4000);
+      w.onmessage = ev => {
+        clearTimeout(timer);
+        if (w) w.terminate();
+        if (url) URL.revokeObjectURL(url);
+        resolve(ev.data || { ok: false, err: 'Пустой ответ песочницы' });
+      };
+      w.onerror = er => {
+        clearTimeout(timer);
+        if (w) w.terminate();
+        if (url) URL.revokeObjectURL(url);
+        resolve({ ok: false, err: er.message || 'Ошибка выполнения в Worker' });
+      };
+      w.postMessage(inputPayload);
+    } catch (err) {
+      if (w) w.terminate();
+      if (url) URL.revokeObjectURL(url);
+      resolve({ ok: false, err: 'Sandbox init: ' + formatErrMsg(err) });
+    }
+  });
+}
 async function deterministicVerify(code, lang, useSandbox, testCode = '') {
   const errors = [], checks = []; if (!code || code.length < 4) return { ok: false, checks: ['Empty'], errors: ['Пустой код'] }; if (code.includes('// TODO') || code.includes('# TODO')) errors.push('Незавершённый TODO');
   if (lang === 'json') { checks.push('JSON.parse'); try { JSON.parse(code); } catch (e) { errors.push('Битый JSON: ' + e.message); } }
@@ -15,12 +61,52 @@ async function deterministicVerify(code, lang, useSandbox, testCode = '') {
   return { ok: errors.length === 0, checks, errors };
 }
 async function quickAiCall(sysPrompt, userPrompt, useSmart = false, jsonMode = false) {
-  if (STATE.workerUrl && STATE.d1Online) { const r = await fetch(STATE.workerUrl + '/api/chat', { method: 'POST', headers: workerHeaders(), body: JSON.stringify({ text: userPrompt, systemPrompt: sysPrompt, mode: useSmart ? 'pro' : 'game', jsonMode, skipHistory: true }) }); if (r.ok) { const d = await r.json(); const rep = d.reply || ''; return typeof KinexisGate !== 'undefined' ? await KinexisGate.filterReply(rep, { keepFence: true }) : rep; } }
-  if (isRealKey(STATE.apiKey)) return await callGeminiDirect(STATE.apiKey, useSmart ? STATE.catalog.aistudio.smart : STATE.catalog.aistudio.fast, sysPrompt, userPrompt, null, jsonMode);
-  if (isRealKey(STATE.groqKey)) return await callOpenAICompat('https://api.groq.com/openai/v1/chat/completions', STATE.groqKey, useSmart ? STATE.catalog.groq.smart : STATE.catalog.groq.fast, sysPrompt, userPrompt);
   let rawOut = '';
-  if (isRealKey(STATE.orKey)) rawOut = await callOpenAICompat('https://openrouter.ai/api/v1/chat/completions', STATE.orKey, STATE.catalog.openai.smart, sysPrompt, userPrompt);
-  if (typeof KinexisGate !== 'undefined') return await KinexisGate.filterReply(rawOut, { keepFence: true });
+  let lastErr = '';
+  if (STATE.workerUrl && STATE.d1Online) {
+    try {
+      const r = await fetch(STATE.workerUrl + '/api/chat', {
+        method: 'POST',
+        headers: workerHeaders(),
+        body: JSON.stringify({ text: userPrompt, systemPrompt: sysPrompt, mode: useSmart ? 'pro' : 'game', jsonMode, skipHistory: true })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || ('Worker HTTP ' + r.status));
+      if (d.provider === 'fallback') throw new Error(d.reply || 'Воркер не достучался до провайдера');
+      rawOut = d.reply || '';
+    } catch (err) {
+      lastErr = formatErrMsg(err);
+      if (typeof addLog === 'function') addLog('Vibe Worker: ' + lastErr, 'ERR');
+    }
+  }
+  if (!rawOut && isRealKey(STATE.apiKey)) {
+    try {
+      rawOut = await callGeminiDirect(STATE.apiKey, useSmart ? STATE.catalog.aistudio.smart : STATE.catalog.aistudio.fast, sysPrompt, userPrompt, null, jsonMode);
+    } catch (err) {
+      lastErr = formatErrMsg(err);
+      if (typeof addLog === 'function') addLog('Vibe Gemini: ' + lastErr, 'ERR');
+    }
+  }
+  if (!rawOut && isRealKey(STATE.groqKey)) {
+    try {
+      rawOut = await callOpenAICompat('[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)', STATE.groqKey, useSmart ? STATE.catalog.groq.smart : STATE.catalog.groq.fast, sysPrompt, userPrompt);
+    } catch (err) {
+      lastErr = formatErrMsg(err);
+      if (typeof addLog === 'function') addLog('Vibe Groq: ' + lastErr, 'ERR');
+    }
+  }
+  if (!rawOut && isRealKey(STATE.orKey)) {
+    try {
+      rawOut = await callOpenAICompat('[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)', STATE.orKey, STATE.catalog.openai.smart || 'openrouter/free', sysPrompt, userPrompt);
+    } catch (err) {
+      lastErr = formatErrMsg(err);
+      if (typeof addLog === 'function') addLog('Vibe OpenRouter: ' + lastErr, 'ERR');
+    }
+  }
+  if (!rawOut) throw new Error(lastErr || 'Нет активного ключа или ответа от модели');
+  if (typeof KinexisGate !== 'undefined' && typeof KinexisGate.filterReply === 'function') {
+    return await KinexisGate.filterReply(rawOut, { keepFence: true });
+  }
   return rawOut;
 }
 async function ghCall(suffix, method = 'GET', bodyObj = null) { const baseUrl = STATE.ghModuleUrl || STATE.vault?.ghUrl; if (!baseUrl) throw new Error('GitHub модуль не подключён'); const opts = { method, headers: ghHeaders() }; if (bodyObj !== null) opts.body = JSON.stringify(bodyObj); const res = await fetch(baseUrl + '/api' + suffix, opts); const data = await res.json(); if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status)); return data; }
@@ -28,15 +114,45 @@ async function runVibeCodingLoop(task, rawLang, existingContent = '') {
   const lang = rawLang === 'auto' ? detectVibeLanguage(task, $('vibePathIn').value) : rawLang; RT.vibeLastLang = lang;
   const useSyntax = $('vibeCheckSyntax').checked, useSandbox = $('vibeCheckSandbox').checked, useCritic = $('vibeCheckCritic').checked, maxTries = Number($('vibeMaxTries').value || 2);
   setPetVisual('booting', 'focus'); $('vibeResultBox').style.display = 'flex'; $('vibeVerdict').className = 'vibe-verdict'; $('vibeVerdict').textContent = '⏳ Язык: ' + lang.toUpperCase() + ' • Контракт...'; $('btnVibePush').disabled = true;
-  let contract = '1) Валидный синтаксис ' + lang.toUpperCase() + '. 2) Без TODO.'; if (hasMod('gemini') || hasMod('groq') || STATE.d1Online) { try { contract = await quickAiCall('Ты Аналитик. 3 критерия приёмки без кода.', 'Язык: ' + lang + NL + 'Задача: ' + task); } catch (_) {} }
-  let code = '', lastErr = '', attempts = 0, finalCheck = { ok: true, checks: [], errors: [] };
+  let contract = '1) Валидный синтаксис ' + lang.toUpperCase() + '. 2) Без TODO.';
+  if (hasMod('gemini') || hasMod('groq') || hasMod('openrouter') || STATE.d1Online) {
+    try {
+      contract = await quickAiCall('Ты Аналитик. 3 критерия приёмки без кода.', 'Язык: ' + lang + NL + 'Задача: ' + task);
+    } catch (err) {
+      const m = formatErrMsg(err);
+      if (typeof addLog === 'function') addLog('Контракт пропущен: ' + m, 'WARN');
+      $('vibeVerdict').textContent = '⚠ Контракт по умолчанию (' + m + ') • Генерация...';
+    }
+  }
+  let code = '', lastErr = '', attempts = 0, finalCheck = { ok: false, checks: [], errors: ['Нет результата'] };
   for (let i = 1; i <= maxTries; i++) {
     attempts = i; $('vibeVerdict').textContent = '⏳ [' + lang.toUpperCase() + '] Попытка ' + i + '/' + maxTries + '...';
     const genPrompt = 'Задача: ' + task + NL + 'Язык: ' + lang + NL + 'Контракт:' + NL + contract + (existingContent ? (NL + NL + 'ТЕКУЩИЙ ФАЙЛ:' + NL + existingContent.slice(0, 6000)) : '') + (lastErr ? (NL + NL + 'ИСПРАВЬ ОШИБКУ:' + NL + lastErr) : '') + NL + NL + 'Верни ТОЛЬКО код в ```' + lang + ' ... ```.';
-    if (hasMod('gemini') || hasMod('groq') || hasMod('openrouter') || STATE.d1Online) code = extractCodeBlock(await quickAiCall('Ты строгий инженер. Пиши чистый код.', genPrompt, false));
-    else { await new Promise(r => setTimeout(r, 380)); code = lang === 'json' ? JSON.stringify({ demo: true, task }, null, 2) : ('// Демо ' + lang + NL + 'console.log(' + Q2 + 'AI OS OK' + Q2 + ');'); }
+    if (hasMod('gemini') || hasMod('groq') || hasMod('openrouter') || STATE.d1Online) {
+      try {
+        code = extractCodeBlock(await quickAiCall('Ты строгий инженер. Пиши чистый код.', genPrompt, false));
+      } catch (err) {
+        lastErr = formatErrMsg(err);
+        finalCheck = { ok: false, checks: ['AI Call'], errors: [lastErr] };
+        $('vibeVerdict').className = 'vibe-verdict fail';
+        $('vibeVerdict').textContent = '✗ Сбой запроса (' + i + '/' + maxTries + '): ' + lastErr;
+        continue;
+      }
+    } else {
+      await new Promise(r => setTimeout(r, 380));
+      code = lang === 'json' ? JSON.stringify({ demo: true, task }, null, 2) : ('// Демо ' + lang + NL + 'console.log(' + Q2 + 'AI OS OK' + Q2 + ');');
+    }
     finalCheck = useSyntax ? await deterministicVerify(code, lang, useSandbox) : { ok: true, checks: ['Skipped'], errors: [] };
-    if (finalCheck.ok && useCritic && (hasMod('openrouter') || hasMod('gemini'))) { try { const cr = await quickAiCall('Проверь код. Если ок — PASS, иначе ошибка.', 'Критерии:' + NL + contract + NL + 'Код:' + NL + code); if (!cr.toUpperCase().includes('PASS')) { finalCheck.ok = false; finalCheck.errors.push('Критик: ' + cr.slice(0, 120)); } else finalCheck.checks.push('Критик PASS'); } catch (_) {} }
+    if (finalCheck.ok && useCritic && (hasMod('openrouter') || hasMod('gemini') || hasMod('groq') || STATE.d1Online)) {
+      try {
+        const cr = await quickAiCall('Проверь код. Если ок — PASS, иначе ошибка.', 'Критерии:' + NL + contract + NL + 'Код:' + NL + code, true);
+        if (!cr.toUpperCase().includes('PASS')) { finalCheck.ok = false; finalCheck.errors.push('Критик: ' + cr.slice(0, 140)); }
+        else finalCheck.checks.push('Критик PASS');
+      } catch (err) {
+        finalCheck.ok = false;
+        finalCheck.errors.push('Критик сбой: ' + formatErrMsg(err));
+      }
+    }
     if (finalCheck.ok) break; const errMsg = finalCheck.errors.join('; '); if (errMsg === lastErr) break; lastErr = errMsg;
   }
   RT.vibeLastCode = code; RT.vibeLastVerified = finalCheck.ok; $('vibeCodeOut').textContent = code;
@@ -59,7 +175,7 @@ async function runAutonomousSkillForge(goalHint = '') {
   try { if (!hasMod('gemini') && !hasMod('groq') && !hasMod('openrouter') && !STATE.d1Online) throw new Error('Нет активного ИИ-мозга'); const rawPlan = await quickAiCall(planSys, goalHint || 'Выбери полезный инструмент.', false, false); if (!rawPlan || rawPlan.startsWith('Ошибка доступа')) throw new Error(rawPlan || 'Пустой ответ'); plan = parseForgeSections(rawPlan); } catch (e) { setPetVisual('awake', 'shock'); $('vibeVerdict').className = 'vibe-verdict fail'; $('vibeVerdict').textContent = '✗ Ошибка: ' + e.message; return; }
   if (plan.isPrivate === undefined) plan.isPrivate = true; $('vibeVerdict').textContent = '🧪 Шаг 2/4: Проверяю «' + plan.skillName + '»...';
   let check = await deterministicVerify(plan.code, 'js', true, plan.testCode || '');
-  if (!check.ok && (hasMod('gemini') || hasMod('groq'))) { try { plan.code = extractCodeBlock(await quickAiCall('Исправь JS runSkill(input).', 'Ошибка: ' + check.errors.join('; ') + NL + NL + plan.code, false, false)); check = await deterministicVerify(plan.code, 'js', true, plan.testCode || ''); } catch (_) {} }
+  if (!check.ok && (hasMod('gemini') || hasMod('groq') || hasMod('openrouter') || STATE.d1Online)) { try { plan.code = extractCodeBlock(await quickAiCall('Исправь JS runSkill(input).', 'Ошибка: ' + check.errors.join('; ') + NL + NL + plan.code, false, false)); check = await deterministicVerify(plan.code, 'js', true, plan.testCode || ''); } catch (_) {} }
   RT.vibeLastCode = plan.code; RT.vibeLastVerified = check.ok; $('vibeRepoIn').value = plan.repoName; $('vibePathIn').value = 'skill.js'; $('vibeCodeOut').textContent = plan.code;
   if (!check.ok) { setPetVisual('awake', 'shock'); $('vibeVerdict').className = 'vibe-verdict fail'; $('vibeVerdict').textContent = '✗ Ошибка: ' + check.errors.join('; '); return; }
   setPetVisual('awake', 'smug'); $('vibeVerdict').className = 'vibe-verdict ok'; $('vibeVerdict').textContent = '✓ «' + plan.skillName + '» прошёл тесты!'; $('btnVibePush').disabled = !hasMod('github');
@@ -67,7 +183,6 @@ async function runAutonomousSkillForge(goalHint = '') {
   $('ghGateMeta').textContent = 'Позиция Спарки: ' + plan.whyNeeded + NL + 'Новый репо: ' + plan.repoName + ' (' + (plan.isPrivate ? '🔒 Private' : '🌐 Public') + ') | Тесты: ✓ PASSED';
   $('ghCommitMsg').value = 'feat: create autonomous skill ' + plan.skillId; $('ghGateError').style.display = 'none'; $('ghGatePreview').textContent = plan.code.slice(0, 900); $('ghGateModal').classList.add('open');
 }
-
 async function importSkillsFromGithub() {
   if (!hasMod('github')) { toast('Подключи 🐙 GitHub Deploy', 'warn'); return; }
   toast('Ищу навыки (skill.js) в твоих репо...');
@@ -87,7 +202,6 @@ function formatSkillOutput(skillName, r) {
   if (resObj && typeof resObj === 'object' && resObj.fileContent) return '⚡ «' + skillName + '» (' + (resObj.fileName || 'файл') + '):' + NL + NL + resObj.fileContent;
   return '⚡ «' + skillName + '»:' + NL + JSON.stringify(r.result, null, 2);
 }
-
 function renderSkillsLists() {
   if ($('btnHudSkills')) $('btnHudSkills').textContent = '⚡ ' + STATE.skills.length; if ($('proSkillCount')) $('proSkillCount').textContent = String(STATE.skills.length);
   const renderTarget = (elId, compact) => {
