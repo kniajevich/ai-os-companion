@@ -163,6 +163,7 @@ window.addEventListener('pointermove', e => { if (STATE.mood !== 'normal' || STA
 setInterval(() => { if (STATE.mood !== 'normal') return; $('pet').classList.add('is-blinking'); setTimeout(() => $('pet').classList.remove('is-blinking'), 130); }, 3500);
 
 loadState();
+KinexisGate.init();
 if (!STATE.modNodes || STATE.modNodes.length === 0) loadPreset('ensemble'); else { renderModGraph(); syncInspector(); }
 applyThemeAndMode(); renderGameStage();
 if (STATE.workerUrl) connectD1Memory(STATE.workerUrl, STATE.appPin).catch(() => {});

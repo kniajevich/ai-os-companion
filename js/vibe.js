@@ -15,10 +15,13 @@ async function deterministicVerify(code, lang, useSandbox, testCode = '') {
   return { ok: errors.length === 0, checks, errors };
 }
 async function quickAiCall(sysPrompt, userPrompt, useSmart = false, jsonMode = false) {
-  if (STATE.workerUrl && STATE.d1Online) { const r = await fetch(STATE.workerUrl + '/api/chat', { method: 'POST', headers: workerHeaders(), body: JSON.stringify({ text: userPrompt, systemPrompt: sysPrompt, mode: useSmart ? 'pro' : 'game', jsonMode, skipHistory: true }) }); if (r.ok) { const d = await r.json(); return d.reply || ''; } }
+  if (STATE.workerUrl && STATE.d1Online) { const r = await fetch(STATE.workerUrl + '/api/chat', { method: 'POST', headers: workerHeaders(), body: JSON.stringify({ text: userPrompt, systemPrompt: sysPrompt, mode: useSmart ? 'pro' : 'game', jsonMode, skipHistory: true }) }); if (r.ok) { const d = await r.json(); const rep = d.reply || ''; return typeof KinexisGate !== 'undefined' ? await KinexisGate.filterReply(rep, { keepFence: true }) : rep; } }
   if (isRealKey(STATE.apiKey)) return await callGeminiDirect(STATE.apiKey, useSmart ? STATE.catalog.aistudio.smart : STATE.catalog.aistudio.fast, sysPrompt, userPrompt, null, jsonMode);
   if (isRealKey(STATE.groqKey)) return await callOpenAICompat('https://api.groq.com/openai/v1/chat/completions', STATE.groqKey, useSmart ? STATE.catalog.groq.smart : STATE.catalog.groq.fast, sysPrompt, userPrompt);
-  if (isRealKey(STATE.orKey)) return await callOpenAICompat('https://openrouter.ai/api/v1/chat/completions', STATE.orKey, STATE.catalog.openai.smart, sysPrompt, userPrompt); return '';
+  let rawOut = '';
+  if (isRealKey(STATE.orKey)) rawOut = await callOpenAICompat('https://openrouter.ai/api/v1/chat/completions', STATE.orKey, STATE.catalog.openai.smart, sysPrompt, userPrompt);
+  if (typeof KinexisGate !== 'undefined') return await KinexisGate.filterReply(rawOut, { keepFence: true });
+  return rawOut;
 }
 async function ghCall(suffix, method = 'GET', bodyObj = null) { const baseUrl = STATE.ghModuleUrl || STATE.vault?.ghUrl; if (!baseUrl) throw new Error('GitHub модуль не подключён'); const opts = { method, headers: ghHeaders() }; if (bodyObj !== null) opts.body = JSON.stringify(bodyObj); const res = await fetch(baseUrl + '/api' + suffix, opts); const data = await res.json(); if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status)); return data; }
 async function runVibeCodingLoop(task, rawLang, existingContent = '') {

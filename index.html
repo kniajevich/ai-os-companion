@@ -70,7 +70,8 @@
         <button id="btnModeGame" class="mode-btn active">🎮 GAME</button>
         <button id="btnModePro" class="mode-btn">🛠 PRO</button>
       </div>
-      <span id="brainBadge" class="badge warn">DEMO</span>
+      <button id="btnKinexisMode" class="mode-btn" type="button" onclick="KinexisGate.toggle()">○ Kinexis OFF</button>
+  <span id="brainBadge" class="badge warn">DEMO</span>
       <button id="btnSoundToggle" class="icon-btn" title="Звук">🔊</button>
       <button id="btnOpenSettings" class="icon-btn" title="Настройки">⚙</button>
     </div>
@@ -506,7 +507,8 @@
   </div>
 </div>
 
-<script defer src="js/core.js?v=18"></script>
+<script defer src="js/kinexis-mode.js?v=18"></script>
+  <script defer src="js/core.js?v=18"></script>
 <script defer src="js/vibe.js?v=18"></script>
 <script defer src="js/pro.js?v=18"></script>
 <script defer src="js/app.js?v=18"></script>
