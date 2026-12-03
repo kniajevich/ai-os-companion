@@ -218,7 +218,7 @@ async function callGemini(apiKey, model, sysPrompt, userText, imageObj = null) {
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
   const res = await fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: sysPrompt }] }, contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.5, maxOutputTokens: 550 } })
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: sysPrompt }] }, contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.5, maxOutputTokens: 8192 } })
   });
   if (!res.ok) throw new Error('Gemini HTTP ' + res.status);
   const data = await res.json();
@@ -228,7 +228,7 @@ async function callGemini(apiKey, model, sysPrompt, userText, imageObj = null) {
 async function callGroq(apiKey, model, sysPrompt, userText) {
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
-    body: JSON.stringify({ model, messages: [{ role: 'system', content: sysPrompt }, { role: 'user', content: userText }], temperature: 0.55, max_tokens: 420 })
+    body: JSON.stringify({ model, messages: [{ role: 'system', content: sysPrompt }, { role: 'user', content: userText }], temperature: 0.55, max_tokens: 4096 })
   });
   if (!res.ok) throw new Error('Groq HTTP ' + res.status);
   const data = await res.json();
@@ -238,7 +238,7 @@ async function callGroq(apiKey, model, sysPrompt, userText) {
 async function callOpenRouter(apiKey, model, sysPrompt, userText) {
   const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey, 'HTTP-Referer': 'https://kniajevich.github.io/ai-os-companion/', 'X-Title': 'AI OS Companion' },
-    body: JSON.stringify({ model, messages: [{ role: 'system', content: sysPrompt }, { role: 'user', content: userText }], max_tokens: 450 })
+    body: JSON.stringify({ model, messages: [{ role: 'system', content: sysPrompt }, { role: 'user', content: userText }], max_tokens: 4096 })
   });
   if (!res.ok) throw new Error('OpenRouter HTTP ' + res.status);
   const data = await res.json();
