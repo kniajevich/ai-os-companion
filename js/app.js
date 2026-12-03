@@ -170,3 +170,10 @@ if (STATE.workerUrl) connectD1Memory(STATE.workerUrl, STATE.appPin).catch(() => 
 else if (isRealKey(STATE.apiKey) || isRealKey(STATE.groqKey)) refreshAllAdaptiveModels().catch(() => {});
 if (!STATE.d1Online && STATE.ghModuleUrl) connectGithubModule(STATE.ghModuleUrl, STATE.ghModulePin).catch(() => {});
 addLog('AI OS Companion v18 готов.', 'SYS');
+
+
+setTimeout(() => {
+  if (typeof autoHealSkills === 'function' && (STATE.d1Online || (typeof hasMod === 'function' && hasMod('github')))) {
+    autoHealSkills(true).catch(() => {});
+  }
+}, 1200);
