@@ -87,6 +87,23 @@ async function refreshAllAdaptiveModels() {
   else { try { await discoverGeminiClient(STATE.apiKey); } catch (_) {} try { await discoverGroqClient(STATE.groqKey); } catch (_) {} await discoverOpenRouterClient(STATE.orKey); }
   syncNodesToFreshCatalog(); syncProDeckStatus(); syncInspector(); renderModGraph(); saveState(); $('proRouteLabel').textContent = 'READY';
 }
+
+function normalizeD1SkillRow(s) {
+  let si = {};
+  try { si = JSON.parse(s.sample_input || '{}'); } catch (_) {}
+  return {
+    id: s.id,
+    name: s.name,
+    description: s.description || '',
+    repo: s.repo || '',
+    path: s.path || 'skill.js',
+    code: s.code || '',
+    sampleInput: si,
+    enabled: s.enabled === undefined ? true : Boolean(s.enabled),
+    test_status: s.test_status || 'passed'
+  };
+}
+
 function applyVaultStatus(vs) { if (!vs) return; STATE.vault = vs; if (vs.github && vs.ghUrl) { STATE.ghOnline = true; STATE.ghModuleUrl = vs.ghUrl; if (vs.ghPin) STATE.ghModulePin = vs.ghPin; } }
 async function saveToVaultAndRefresh(payload, label, msg) {
   if (STATE.workerUrl && STATE.d1Online) {
@@ -105,7 +122,16 @@ async function connectD1Memory(url, pin = '') {
       const b = await syncRes.json();
       if (b.catalog) { if (b.catalog.aistudio) STATE.catalog.aistudio = b.catalog.aistudio; if (b.catalog.groq) STATE.catalog.groq = b.catalog.groq; if (b.catalog.openrouter) STATE.catalog.openai = b.catalog.openrouter; }
       applyVaultStatus(b.vaultStatus);
-      if (Array.isArray(b.skills) && b.skills.length > 0) STATE.skills = b.skills.map(s => { let si = {}; try { si = JSON.parse(s.sample_input || '{}'); } catch (_) {} return { id: s.id, name: s.name, description: s.description, repo: s.repo, path: s.path, code: s.code, sampleInput: si, enabled: Boolean(s.enabled) }; });
+      if (Array.isArray(b.skills)) {
+        const fromD1 = b.skills.map(normalizeD1SkillRow).filter(x => x.id && x.code);
+        if (fromD1.length > 0) {
+          STATE.skills = fromD1;
+        } else if (Array.isArray(STATE.skills) && STATE.skills.length > 0) {
+          for (const sk of STATE.skills) {
+            fetch(clean + '/api/skill', { method: 'POST', headers: workerHeaders(), body: JSON.stringify(sk) }).catch(() => {});
+          }
+        }
+      }
       if (Array.isArray(b.devices) && b.devices.length > 0) { STATE.devices = b.devices; STATE.devices.forEach(d => { if (d.petSkin === 'crab') d.petSkin = 'turtle'; }); }
       if (b.profile && !b.adoptedClient) {
         STATE.name = b.profile.name; STATE.stage = b.profile.stage; STATE.xp = b.profile.xp; STATE.skin = b.profile.skin;
