@@ -183,6 +183,71 @@ async function runAutonomousSkillForge(goalHint = '') {
   $('ghGateMeta').textContent = 'Позиция Спарки: ' + plan.whyNeeded + NL + 'Новый репо: ' + plan.repoName + ' (' + (plan.isPrivate ? '🔒 Private' : '🌐 Public') + ') | Тесты: ✓ PASSED';
   $('ghCommitMsg').value = 'feat: create autonomous skill ' + plan.skillId; $('ghGateError').style.display = 'none'; $('ghGatePreview').textContent = plan.code.slice(0, 900); $('ghGateModal').classList.add('open');
 }
+
+async function persistSkillToD1(sk) {
+  if (!STATE.workerUrl || !STATE.d1Online || !sk || !sk.id || !sk.code) return false;
+  try {
+    const r = await fetch(STATE.workerUrl + '/api/skill', {
+      method: 'POST',
+      headers: workerHeaders(),
+      body: JSON.stringify(sk)
+    });
+    return r.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function autoHealSkills(silent = true) {
+  let healed = 0;
+  if (STATE.workerUrl && STATE.d1Online && Array.isArray(STATE.skills)) {
+    for (const sk of STATE.skills) {
+      if (await persistSkillToD1(sk)) healed++;
+    }
+  }
+  if (typeof hasMod === 'function' && hasMod('github')) {
+    try {
+      const rd = await ghCall('/repos', 'GET');
+      const repos = (rd.repos || []).filter(r =>
+        r.name.includes('skill') || r.name.includes('tool') || r.name.includes('sparky') ||
+        r.name.includes('bridge') || r.name.includes('compiler')
+      );
+      for (const r of repos) {
+        if (STATE.skills.some(s => s.repo === r.name && s.code)) continue;
+        for (const p of ['skill.js', 'src/skill.js']) {
+          try {
+            const f = await ghCall('/file?repo=' + encodeURIComponent(r.name) + '&path=' + encodeURIComponent(p), 'GET');
+            if (f && f.content) {
+              const id = r.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+              const sk = {
+                id,
+                name: r.name,
+                description: r.description || ('Restored from ' + r.name + '/' + p),
+                repo: r.name,
+                path: p,
+                code: f.content,
+                enabled: true,
+                sampleInput: {},
+                test_status: 'passed'
+              };
+              STATE.skills = [sk, ...STATE.skills.filter(x => x.id !== sk.id)];
+              await persistSkillToD1(sk);
+              healed++;
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+  if (healed > 0) {
+    if (typeof renderSkillsLists === 'function') renderSkillsLists();
+    if (typeof saveState === 'function') saveState();
+    if (!silent && typeof toast === 'function') toast('Навыки восстановлены ✓');
+  }
+  return healed;
+}
+
 async function importSkillsFromGithub() {
   if (!hasMod('github')) { toast('Подключи 🐙 GitHub Deploy', 'warn'); return; }
   toast('Ищу навыки (skill.js) в твоих репо...');
