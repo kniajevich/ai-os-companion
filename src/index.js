@@ -21,14 +21,25 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS pet_profile (profile_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT 'Спарки', stage TEXT NOT NULL DEFAULT 'egg', xp INTEGER NOT NULL DEFAULT 0, mood TEXT NOT NULL DEFAULT 'normal', skin TEXT NOT NULL DEFAULT 'robot', ui_theme TEXT NOT NULL DEFAULT 'cyber', traits_json TEXT NOT NULL DEFAULT '{}', state_rev INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL DEFAULT (unixepoch()))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS memory_facts (id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id TEXT NOT NULL DEFAULT 'default', category TEXT NOT NULL DEFAULT 'user', fact_text TEXT NOT NULL, weight INTEGER NOT NULL DEFAULT 5, created_at INTEGER NOT NULL DEFAULT (unixepoch()), updated_at INTEGER NOT NULL DEFAULT (unixepoch()))`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_facts_lookup ON memory_facts(profile_id, weight DESC, updated_at DESC)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS installed_skills (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL DEFAULT 'default', name TEXT NOT NULL, description TEXT NOT NULL, repo TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '', code TEXT NOT NULL, sample_input TEXT NOT NULL DEFAULT '{}', enabled INTEGER NOT NULL DEFAULT 1, test_status TEXT NOT NULL DEFAULT 'passed', created_at INTEGER NOT NULL DEFAULT (unixepoch()))`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_skills_lookup ON installed_skills(profile_id, enabled, created_at DESC)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS episode_summaries (id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id TEXT NOT NULL DEFAULT 'default', day_key TEXT NOT NULL, summary_text TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch()))`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_summaries_lookup ON episode_summaries(profile_id, id DESC)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id TEXT NOT NULL DEFAULT 'default', role TEXT NOT NULL, provider TEXT NOT NULL DEFAULT 'system', model TEXT NOT NULL DEFAULT 'none', mood TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, summarized INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT (unixepoch()))`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_chat_recent ON chat_messages(profile_id, summarized, id DESC)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS lessons_learned (id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id TEXT NOT NULL DEFAULT 'default', mistake_note TEXT NOT NULL, rule_text TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch()))`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_lessons_lookup ON lessons_learned(profile_id, id DESC)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS model_catalog (provider TEXT PRIMARY KEY, fast_model TEXT NOT NULL, smart_model TEXT NOT NULL, extra_model TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', models_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL DEFAULT (unixepoch()))`)
+    db.prepare(`CREATE TABLE IF NOT EXISTS model_catalog (provider TEXT PRIMARY KEY, fast_model TEXT NOT NULL, smart_model TEXT NOT NULL, extra_model TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', models_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL DEFAULT (unixepoch()))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS vault_config (cfg_key TEXT PRIMARY KEY, cfg_val TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT (unixepoch()))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS mesh_devices (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL DEFAULT 'default', name TEXT NOT NULL, kind TEXT NOT NULL, pet_skin TEXT NOT NULL, addr TEXT NOT NULL DEFAULT '', is_leader INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT (unixepoch()))`)
   ]);
+  try {
+    const cols = await db.prepare("PRAGMA table_info(installed_skills)").all();
+    const hasSampleInput = (cols.results || []).some(c => c.name === 'sample_input');
+    if (!hasSampleInput) {
+      await db.prepare("ALTER TABLE installed_skills ADD COLUMN sample_input TEXT NOT NULL DEFAULT '{}'").run();
+    }
+  } catch (_) {}
   schemaReady = true;
 }
 
@@ -184,13 +195,14 @@ async function ensureProfile(db, profileId = 'default') {
 
 async function loadContextBundle(db, profileId = 'default') {
   const profile = await ensureProfile(db, profileId);
-  const [factsRes, sumRes, lessonsRes, chatRes] = await Promise.all([
+  const [factsRes, sumRes, lessonsRes, chatRes, skillsRes] = await Promise.all([
     db.prepare('SELECT id, category, fact_text, weight FROM memory_facts WHERE profile_id = ? ORDER BY weight DESC, updated_at DESC LIMIT 15').bind(profileId).all(),
     db.prepare('SELECT id, day_key, summary_text FROM episode_summaries WHERE profile_id = ? ORDER BY id DESC LIMIT 5').bind(profileId).all(),
     db.prepare('SELECT id, mistake_note, rule_text FROM lessons_learned WHERE profile_id = ? ORDER BY id DESC LIMIT 8').bind(profileId).all(),
-    db.prepare('SELECT id, role, provider, model, mood, content, created_at FROM chat_messages WHERE profile_id = ? AND summarized = 0 ORDER BY id DESC LIMIT 16').bind(profileId).all()
+    db.prepare('SELECT id, role, provider, model, mood, content, created_at FROM chat_messages WHERE profile_id = ? AND summarized = 0 ORDER BY id DESC LIMIT 16').bind(profileId).all(),
+    db.prepare('SELECT id, name, description, repo, path, code, sample_input, enabled, test_status FROM installed_skills WHERE profile_id = ? ORDER BY created_at DESC LIMIT 20').bind(profileId).all()
   ]);
-  return { profile, facts: factsRes.results || [], summaries: sumRes.results || [], lessons: lessonsRes.results || [], chat: (chatRes.results || []).reverse() };
+  return { profile, facts: factsRes.results || [], summaries: sumRes.results || [], lessons: lessonsRes.results || [], chat: (chatRes.results || []).reverse(), skills: skillsRes.results || [] };
 }
 
 function compilePersonaPrompt(bundle, extraRole = '') {
@@ -378,6 +390,29 @@ export default {
 
       if (path.startsWith('/api/fact/') && request.method === 'DELETE') {
         await env.DB.prepare('DELETE FROM memory_facts WHERE id = ? AND profile_id = ?').bind(Number(path.split('/').pop()), profileId).run();
+        return jsonRes({ ok: true });
+      }
+
+      if (path === '/api/skill' && request.method === 'POST') {
+        await ensureSchema(env.DB);
+        const b = await request.json();
+        if (!b.id || !b.name || !b.code) return jsonRes({ error: 'id, name, code required' }, 400);
+        let sampleInputStr = '{}';
+        if (b.sampleInput !== undefined && b.sampleInput !== null) {
+          sampleInputStr = typeof b.sampleInput === 'string' ? (b.sampleInput.trim() || '{}') : JSON.stringify(b.sampleInput);
+        }
+        await env.DB.batch([
+          env.DB.prepare('INSERT OR REPLACE INTO installed_skills (id, profile_id, name, description, repo, path, code, sample_input, enabled, test_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())')
+            .bind(String(b.id).trim(), profileId, String(b.name).trim(), String(b.description || '').trim(), String(b.repo || '').trim(), String(b.path || 'skill.js').trim(), b.code, sampleInputStr, b.enabled === false ? 0 : 1, b.test_status || 'passed'),
+          env.DB.prepare('UPDATE pet_profile SET xp = xp + 35, mood = ?, state_rev = state_rev + 1 WHERE profile_id = ?').bind('smug', profileId)
+        ]);
+        return jsonRes({ ok: true });
+      }
+
+      if (path.startsWith('/api/skill/') && request.method === 'DELETE') {
+        await ensureSchema(env.DB);
+        const skillId = decodeURIComponent(path.split('/').pop());
+        await env.DB.prepare('DELETE FROM installed_skills WHERE id = ? AND profile_id = ?').bind(skillId, profileId).run();
         return jsonRes({ ok: true });
       }
 
