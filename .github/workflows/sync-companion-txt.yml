@@ -22,10 +22,11 @@ jobs:
       - name: Install requests
         run: pip install -q requests
 
-      - name: Build txt dump and upload to Google Drive
+      - name: Build txt dump and upsert to Google Drive
         env:
           GDRIVE_OAUTH_JSON: ${{ secrets.GDRIVE_OAUTH_JSON }}
-          DRIVE_FOLDER_NAME: "AiOsCompanion-dumps"
+          DRIVE_FOLDER_NAME: "ai-os-companion"
+          DRIVE_FILE_NAME: "ai-os-companion.txt"
         run: |
           python3 - <<'EOF'
           import datetime
@@ -47,14 +48,14 @@ jobs:
 
           root = Path(".")
           ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
-          out_name = f"ai-os-companion_{ts}.txt"
+          out_name = os.environ["DRIVE_FILE_NAME"]
           out_path = Path("/tmp") / out_name
 
           files_written = 0
           with out_path.open("w", encoding="utf-8", errors="replace") as out:
               out.write(f"REPOSITORY: {os.environ.get('GITHUB_REPOSITORY', 'kniajevich/ai-os-companion')}\n")
               out.write(f"COMMIT: {os.environ.get('GITHUB_SHA', '')}\n")
-              out.write(f"GENERATED_UTC: {ts}\n")
+              out.write(f"UPDATED_UTC: {ts}\n")
               out.write("=" * 80 + "\n\n")
 
               for p in sorted(root.rglob("*")):
@@ -95,15 +96,17 @@ jobs:
           access_token = tok_resp.json()["access_token"]
           headers = {"Authorization": f"Bearer {access_token}"}
 
+          # 1. Ищем папку ai-os-companion строго в корне Диска ('root' in parents)
           folder_name = os.environ["DRIVE_FOLDER_NAME"]
-          q = (
+          q_folder = (
               f"name = '{folder_name}' and "
-              "mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+              "mimeType = 'application/vnd.google-apps.folder' and "
+              "'root' in parents and trashed = false"
           )
           f_resp = requests.get(
               "https://www.googleapis.com/drive/v3/files",
               headers=headers,
-              params={"q": q, "fields": "files(id,name)"},
+              params={"q": q_folder, "fields": "files(id,name)"},
               timeout=30,
           )
           f_resp.raise_for_status()
@@ -118,23 +121,61 @@ jobs:
                   json={
                       "name": folder_name,
                       "mimeType": "application/vnd.google-apps.folder",
+                      "parents": ["root"],
                   },
                   timeout=30,
               )
               c_resp.raise_for_status()
               folder_id = c_resp.json()["id"]
 
-          metadata = {"name": out_name, "parents": [folder_id]}
-          files = {
-              "metadata": ("metadata", json.dumps(metadata), "application/json; charset=UTF-8"),
-              "file": (out_name, out_path.open("rb"), "text/plain; charset=UTF-8"),
-          }
-          u_resp = requests.post(
-              "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
-              headers=headers,
-              files=files,
-              timeout=120,
+          # 2. Ищем ai-os-companion.txt внутри этой папки
+          q_file = (
+              f"name = '{out_name}' and "
+              f"'{folder_id}' in parents and trashed = false"
           )
-          u_resp.raise_for_status()
-          print("Uploaded to Google Drive:", u_resp.json())
+          s_resp = requests.get(
+              "https://www.googleapis.com/drive/v3/files",
+              headers=headers,
+              params={"q": q_file, "fields": "files(id,name)"},
+              timeout=30,
+          )
+          s_resp.raise_for_status()
+          existing_files = s_resp.json().get("files", [])
+
+          if existing_files:
+              # Перезаписываем содержимое существующего файла (PATCH)
+              target_file_id = existing_files[0]["id"]
+              with out_path.open("rb") as fh:
+                  u_resp = requests.patch(
+                      f"https://www.googleapis.com/upload/drive/v3/files/{target_file_id}?uploadType=media",
+                      headers={**headers, "Content-Type": "text/plain; charset=UTF-8"},
+                      data=fh,
+                      timeout=120,
+                  )
+              u_resp.raise_for_status()
+              print("Updated existing file in Google Drive:", u_resp.json())
+
+              # Если вдруг раньше наплодились дубли с таким же именем — чистим лишние
+              for dup in existing_files[1:]:
+                  requests.delete(
+                      f"https://www.googleapis.com/drive/v3/files/{dup['id']}",
+                      headers=headers,
+                      timeout=30,
+                  )
+          else:
+              # Создаём файл один раз (POST)
+              metadata = {"name": out_name, "parents": [folder_id]}
+              with out_path.open("rb") as fh:
+                  files = {
+                      "metadata": ("metadata", json.dumps(metadata), "application/json; charset=UTF-8"),
+                      "file": (out_name, fh, "text/plain; charset=UTF-8"),
+                  }
+                  u_resp = requests.post(
+                      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+                      headers=headers,
+                      files=files,
+                      timeout=120,
+                  )
+              u_resp.raise_for_status()
+              print("Created file in Google Drive:", u_resp.json())
           EOF
