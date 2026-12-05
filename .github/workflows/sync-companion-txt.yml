@@ -1,0 +1,140 @@
+name: Sync ai-os-companion to Google Drive (.txt)
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  dump-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install requests
+        run: pip install -q requests
+
+      - name: Build txt dump and upload to Google Drive
+        env:
+          GDRIVE_OAUTH_JSON: ${{ secrets.GDRIVE_OAUTH_JSON }}
+          DRIVE_FOLDER_NAME: "AiOsCompanion-dumps"
+        run: |
+          python3 - <<'EOF'
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+          import requests
+
+          SKIP_DIRS = {
+              ".git", ".github", "node_modules", ".wrangler",
+              "dist", "build", "__pycache__", ".venv", "venv"
+          }
+          SKIP_EXTS = {
+              ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico",
+              ".woff", ".woff2", ".ttf", ".eot", ".mp3", ".mp4",
+              ".zip", ".tar", ".gz", ".7z", ".exe", ".dll", ".so", ".bin", ".db", ".sqlite"
+          }
+          MAX_FILE_BYTES = 512 * 1024
+
+          root = Path(".")
+          ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
+          out_name = f"ai-os-companion_{ts}.txt"
+          out_path = Path("/tmp") / out_name
+
+          files_written = 0
+          with out_path.open("w", encoding="utf-8", errors="replace") as out:
+              out.write(f"REPOSITORY: {os.environ.get('GITHUB_REPOSITORY', 'kniajevich/ai-os-companion')}\n")
+              out.write(f"COMMIT: {os.environ.get('GITHUB_SHA', '')}\n")
+              out.write(f"GENERATED_UTC: {ts}\n")
+              out.write("=" * 80 + "\n\n")
+
+              for p in sorted(root.rglob("*")):
+                  if any(part in SKIP_DIRS for part in p.parts):
+                      continue
+                  if not p.is_file():
+                      continue
+                  if p.suffix.lower() in SKIP_EXTS:
+                      continue
+                  try:
+                      if p.stat().st_size > MAX_FILE_BYTES:
+                          continue
+                      content = p.read_text(encoding="utf-8")
+                  except Exception:
+                      continue
+
+                  files_written += 1
+                  out.write(f"--- FILE: {p.as_posix()} ---\n")
+                  out.write(content)
+                  if not content.endswith("\n"):
+                      out.write("\n")
+                  out.write("\n")
+
+          print(f"Packed {files_written} files into {out_path} ({out_path.stat().st_size} bytes)")
+
+          oauth = json.loads(os.environ["GDRIVE_OAUTH_JSON"])
+          tok_resp = requests.post(
+              oauth.get("token_uri", "https://oauth2.googleapis.com/token"),
+              data={
+                  "client_id": oauth["client_id"],
+                  "client_secret": oauth["client_secret"],
+                  "refresh_token": oauth["refresh_token"],
+                  "grant_type": "refresh_token",
+              },
+              timeout=30,
+          )
+          tok_resp.raise_for_status()
+          access_token = tok_resp.json()["access_token"]
+          headers = {"Authorization": f"Bearer {access_token}"}
+
+          folder_name = os.environ["DRIVE_FOLDER_NAME"]
+          q = (
+              f"name = '{folder_name}' and "
+              "mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+          )
+          f_resp = requests.get(
+              "https://www.googleapis.com/drive/v3/files",
+              headers=headers,
+              params={"q": q, "fields": "files(id,name)"},
+              timeout=30,
+          )
+          f_resp.raise_for_status()
+          folders = f_resp.json().get("files", [])
+
+          if folders:
+              folder_id = folders[0]["id"]
+          else:
+              c_resp = requests.post(
+                  "https://www.googleapis.com/drive/v3/files",
+                  headers={**headers, "Content-Type": "application/json"},
+                  json={
+                      "name": folder_name,
+                      "mimeType": "application/vnd.google-apps.folder",
+                  },
+                  timeout=30,
+              )
+              c_resp.raise_for_status()
+              folder_id = c_resp.json()["id"]
+
+          metadata = {"name": out_name, "parents": [folder_id]}
+          files = {
+              "metadata": ("metadata", json.dumps(metadata), "application/json; charset=UTF-8"),
+              "file": (out_name, out_path.open("rb"), "text/plain; charset=UTF-8"),
+          }
+          u_resp = requests.post(
+              "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+              headers=headers,
+              files=files,
+              timeout=120,
+          )
+          u_resp.raise_for_status()
+          print("Uploaded to Google Drive:", u_resp.json())
+          EOF
